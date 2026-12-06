@@ -132,3 +132,36 @@ test('iCalendar : journées entières, échappement, heure d’été', () => {
   assert.match(ics, /DESCRIPTION:Chez mes parents\\nCode : 1234\\; porte B/)
   for (const line of ics.split('\r\n')) assert.ok(new TextEncoder().encode(line).length <= 75, line)
 })
+
+test('labels : créés avec un événement, partagés par l’espace, supprimés sans perdre les événements', async () => {
+  const work = { id: 'lbl-travail-1', name: '  Travail ', color: 'bleuet' }
+  const evt = { ...dinner, id: 'evt-label-001', title: 'Réunion', label_id: work.id }
+  let res = await read(await calendar.POST(as('U1', 'POST', { ops: [{ op: 'label', label: work }, { op: 'put', event: evt }] })))
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.data.labels, [{ id: work.id, name: 'Travail', color: 'bleuet' }])
+  assert.equal(res.data.events.find((e: { id: string }) => e.id === evt.id).label_id, work.id)
+
+  // L'autre membre le voit ; l'ICS le donne en catégorie.
+  res = await read(await calendar.GET(as('U2')))
+  assert.equal(res.data.labels.length, 1)
+  const ics = await (await calendar.GET(new Request(`https://a-deux.test/api/calendar?feed=${res.data.feed}`))).text()
+  assert.match(ics, /CATEGORIES:Travail\r\n/)
+
+  // Une ancienne version de l'app (sans label_id) qui modifie l'événement ne l'efface pas.
+  const { label_id: _ignored, ...legacy } = evt
+  res = await read(await calendar.POST(as('U2', 'POST', { ops: [{ op: 'put', event: { ...legacy, title: 'Réunion longue' } }] })))
+  assert.equal(res.data.events.find((e: { id: string }) => e.id === evt.id).label_id, work.id)
+
+  // Couleur inconnue, label d'un autre espace, label inexistant : refusés ou ignorés.
+  assert.equal((await calendar.POST(as('U1', 'POST', { ops: [{ op: 'label', label: { ...work, color: '#ff0000' } }] }))).status, 400)
+  await calendar.POST(as('U3', 'POST', { ops: [{ op: 'label', label: { ...work, name: 'Piraté' } }] }))
+  assert.equal((await read(await calendar.GET(as('U1')))).data.labels[0].name, 'Travail')
+  res = await read(await calendar.POST(as('U1', 'POST', { ops: [{ op: 'put', event: { ...evt, label_id: 'lbl-nexiste-pas' } }] })))
+  assert.equal(res.data.events.find((e: { id: string }) => e.id === evt.id).label_id, null)
+
+  // Suppression du label : l'événement reste, sans couleur.
+  await calendar.POST(as('U1', 'POST', { ops: [{ op: 'put', event: evt }] }))
+  res = await read(await calendar.POST(as('U1', 'POST', { ops: [{ op: 'delete-label', id: work.id }] })))
+  assert.equal(res.data.labels.length, 0)
+  assert.equal(res.data.events.find((e: { id: string }) => e.id === evt.id).label_id, null)
+})

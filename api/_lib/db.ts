@@ -137,6 +137,15 @@ const SCHEMA = [
     updated_at text not null default (datetime('now'))
   )`,
   `create index if not exists calendar_events_couple on calendar_events (couple_id, start_day)`,
+  // Labels (nom + couleur) des événements du calendrier commun, partagés par l'espace.
+  `create table if not exists calendar_labels (
+    id text primary key,
+    couple_id text not null references couples(id) on delete cascade,
+    name text not null,
+    color text not null,
+    created_at text not null default (datetime('now'))
+  )`,
+  `create index if not exists calendar_labels_couple on calendar_labels (couple_id)`,
   `create table if not exists migrations (name text primary key, done_at text not null default (datetime('now')))`,
 ]
 
@@ -172,6 +181,8 @@ const COLUMNS: [table: string, column: string, type: string][] = [
   ['users', 'password_reset_by', 'text'],
   // Sessions ouvertes avant cet instant (secondes Unix) refusées : réinitialisation, nouveau mot de passe.
   ['users', 'sessions_since', 'integer'],
+  // Label (couleur) d'un événement du calendrier commun ; null = aucun.
+  ['calendar_events', 'label_id', 'text'],
 ]
 
 async function migrate(conn: Client) {

@@ -1678,3 +1678,74 @@
     }
   }
 }
+
+/* ───────── Labels du calendrier commun ─────────
+   Une couleur par label, comme une encre de feutre : plus claire sur le papier sombre.
+   [data-lbl] porte la teinte (--lbl) ; pastille, étiquette et nuancier la lisent. */
+[data-lbl='tomate'] { --lbl: #d24a35; }
+[data-lbl='mandarine'] { --lbl: #dc7a1e; }
+[data-lbl='moutarde'] { --lbl: #c29812; }
+[data-lbl='sauge'] { --lbl: #4a9659; }
+[data-lbl='canard'] { --lbl: #1d8786; }
+[data-lbl='bleuet'] { --lbl: #3a6bcc; }
+[data-lbl='lavande'] { --lbl: #8659c4; }
+[data-lbl='pivoine'] { --lbl: #cf4a8b; }
+[data-lbl='ardoise'] { --lbl: #6b7280; }
+[data-scheme='dark'] [data-lbl='tomate'] { --lbl: #f0745f; }
+[data-scheme='dark'] [data-lbl='mandarine'] { --lbl: #f39b4b; }
+[data-scheme='dark'] [data-lbl='moutarde'] { --lbl: #e3bd3d; }
+[data-scheme='dark'] [data-lbl='sauge'] { --lbl: #79c287; }
+[data-scheme='dark'] [data-lbl='canard'] { --lbl: #4fbcba; }
+[data-scheme='dark'] [data-lbl='bleuet'] { --lbl: #7ca3ef; }
+[data-scheme='dark'] [data-lbl='lavande'] { --lbl: #b38be6; }
+[data-scheme='dark'] [data-lbl='pivoine'] { --lbl: #ef7cb3; }
+[data-scheme='dark'] [data-lbl='ardoise'] { --lbl: #a6acb7; }
+
+@layer components {
+  /* Pastille d'encre : un point plein, avec un très léger relief de goutte posée. */
+  .sk-lbl-dot {
+    background-color: var(--lbl, var(--color-btn));
+    box-shadow: inset 0 -0.5px 0.5px rgb(0 0 0 / 0.18);
+  }
+  /* Nom du label sous le titre : un trait de surligneur derrière le mot. */
+  .sk-lbl-tag {
+    display: inline-block;
+    padding: 0 0.4rem;
+    border-radius: 4px 6px 5px 4px;
+    background: color-mix(in srgb, var(--lbl), transparent 82%);
+    color: color-mix(in srgb, var(--lbl), var(--color-ink) 30%);
+    font-weight: 650;
+  }
+  /* Pastille de choix du label : enfoncée et teintée de sa couleur quand elle est choisie. */
+  .sk-lbl-chip[data-pressed] {
+    background-color: color-mix(in srgb, var(--lbl, var(--color-btn)), var(--color-surface) 80%);
+    background-image: none;
+  }
+  /* Nuancier : des gouttes rondes ; la choisie est cerclée et enfoncée. */
+  .sk-swatch {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    background-color: var(--lbl);
+    box-shadow:
+      var(--sh-key),
+      inset 0 1px 0 rgb(255 255 255 / 0.28),
+      inset 0 -1px 1px rgb(0 0 0 / 0.18);
+    transition: transform 0.14s var(--ease-press);
+    outline: none;
+  }
+  .sk-swatch:active {
+    transform: scale(0.94);
+  }
+  .sk-swatch[aria-checked='true'] {
+    box-shadow:
+      0 0 0 2.5px var(--color-surface),
+      0 0 0 4.5px var(--lbl),
+      inset 0 1.5px 3px rgb(0 0 0 / 0.25);
+  }
+  .sk-swatch:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 5px;
+  }
+}

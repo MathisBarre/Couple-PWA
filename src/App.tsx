@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Auth, CenterLayout, Logo } from './components/Auth'
 import { Cycle, type CycleTab } from './components/Cycle'
 import { Groceries } from './components/Groceries'
+import { CalendarLabelsSettings } from './components/CalendarLabels'
 import { CalendarFeedReset, SharedCalendar } from './components/SharedCalendar'
 import { UcpaSettings, UcpaSpace, type UcpaTab } from './components/Ucpa'
 import { More } from './components/More'
@@ -454,6 +455,7 @@ function Main({ me, reload }: { me: Me & { couple: NonNullable<Me['couple']> }; 
           <>
             <ScreenHeader title="Réglages du calendrier" />
             <NotificationSwitches items={[{ kind: 'calendar', label: `Quand ${other} ajoute, modifie ou supprime un événement` }]} />
+            <CalendarLabelsSettings calendar={calendar} />
             <CalendarFeedReset calendar={calendar} />
           </>
         )

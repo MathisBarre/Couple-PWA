@@ -19,7 +19,35 @@ export interface CalEvent {
   end_time: string | null
   location: string | null
   note: string | null
+  /** Label (couleur) de l'espace ; null = aucun, l'événement garde l'apparence par défaut. */
+  label_id?: string | null
 }
+
+/** Label d'événement, partagé par l'espace : un nom et une couleur de la palette. */
+export interface CalLabel {
+  id: string
+  name: string
+  color: LabelColor
+}
+
+/**
+ * Palette des labels : des encres de stylo et de surligneur, lisibles sur le papier clair comme
+ * sur le sombre (la teinte exacte est dans src/skeuo.css, [data-lbl]). Stockée par son nom.
+ */
+export const LABEL_COLORS = ['tomate', 'mandarine', 'moutarde', 'sauge', 'canard', 'bleuet', 'lavande', 'pivoine', 'ardoise'] as const
+export type LabelColor = (typeof LABEL_COLORS)[number]
+export const LABEL_COLOR_NAMES: Record<LabelColor, string> = {
+  tomate: 'Rouge',
+  mandarine: 'Orange',
+  moutarde: 'Jaune',
+  sauge: 'Vert',
+  canard: 'Bleu canard',
+  bleuet: 'Bleu',
+  lavande: 'Violet',
+  pivoine: 'Rose',
+  ardoise: 'Gris',
+}
+export const MAX_LABEL = 30
 
 export interface StoredEvent extends CalEvent {
   created_by: string | null
@@ -55,7 +83,19 @@ export function cleanEvent(input: unknown): CalEvent | string {
   if (start_time && end_time === start_time && end_day === e.start_day) end_time = null
   const location = clean(e.location, MAX_LOCATION).replace(/\s+/g, ' ') || null
   const note = clean(e.note, MAX_NOTE) || null
-  return { id: e.id, title, start_day: e.start_day, end_day, start_time: start_time as string | null, end_time: end_time as string | null, location, note }
+  const label_id = typeof e.label_id === 'string' && ID.test(e.label_id) ? e.label_id : null
+  return { id: e.id, title, start_day: e.start_day, end_day, start_time: start_time as string | null, end_time: end_time as string | null, location, note, label_id }
+}
+
+/** Label reçu de l'app, nettoyé ; ou un message d'erreur. */
+export function cleanLabel(input: unknown): CalLabel | string {
+  if (!input || typeof input !== 'object') return 'Label invalide'
+  const l = input as Record<string, unknown>
+  if (typeof l.id !== 'string' || !ID.test(l.id)) return 'Label invalide'
+  const name = clean(l.name, MAX_LABEL).replace(/\s+/g, ' ')
+  if (!name) return 'Donnez un nom au label'
+  if (!LABEL_COLORS.includes(l.color as LabelColor)) return 'Couleur invalide'
+  return { id: l.id, name, color: l.color as LabelColor }
 }
 
 export const sameEvent = (a: CalEvent, b: CalEvent) =>
@@ -65,7 +105,8 @@ export const sameEvent = (a: CalEvent, b: CalEvent) =>
   a.start_time === b.start_time &&
   a.end_time === b.end_time &&
   a.location === b.location &&
-  a.note === b.note
+  a.note === b.note &&
+  (a.label_id ?? null) === (b.label_id ?? null)
 
 /** Ordre d'affichage : par jour, la journée entière d'abord, puis par heure. */
 export const compareEvents = (a: CalEvent, b: CalEvent) =>
@@ -122,7 +163,7 @@ function fold(line: string) {
   return [...out, current].join('\r\n')
 }
 
-function vevent(e: StoredEvent, host: string, appUrl: string) {
+function vevent(e: StoredEvent, host: string, appUrl: string, labels: Map<string, CalLabel>) {
   const lines = ['BEGIN:VEVENT', `UID:${e.id}@${host}`, `DTSTAMP:${utcStamp(Date.parse(`${e.updated_at.replace(' ', 'T')}Z`) || Date.now())}`]
   const span = eventSpan(e)
   if (span) lines.push(`DTSTART:${utcStamp(span.start)}`, `DTEND:${utcStamp(span.end)}`)
@@ -130,12 +171,15 @@ function vevent(e: StoredEvent, host: string, appUrl: string) {
   lines.push(`SUMMARY:${text(e.title)}`)
   if (e.location) lines.push(`LOCATION:${text(e.location)}`)
   if (e.note) lines.push(`DESCRIPTION:${text(e.note)}`)
+  const label = e.label_id ? labels.get(e.label_id) : undefined
+  if (label) lines.push(`CATEGORIES:${text(label.name)}`)
   lines.push(`URL:${appUrl}`, 'END:VEVENT')
   return lines
 }
 
 /** Fichier .ics : tout le calendrier (abonnement) ou un seul événement. */
-export function toICS(events: StoredEvent[], { host, appUrl, name }: { host: string; appUrl: string; name: string }) {
+export function toICS(events: StoredEvent[], { host, appUrl, name, labels = [] }: { host: string; appUrl: string; name: string; labels?: CalLabel[] }) {
+  const byId = new Map(labels.map((l) => [l.id, l]))
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -147,7 +191,7 @@ export function toICS(events: StoredEvent[], { host, appUrl, name }: { host: str
     // Demande aux calendriers abonnés de revenir souvent (Apple le suit ; Google garde son rythme).
     'REFRESH-INTERVAL;VALUE=DURATION:PT15M',
     'X-PUBLISHED-TTL:PT15M',
-    ...events.flatMap((e) => vevent(e, host, appUrl)),
+    ...events.flatMap((e) => vevent(e, host, appUrl, byId)),
     'END:VCALENDAR',
     '',
   ]
