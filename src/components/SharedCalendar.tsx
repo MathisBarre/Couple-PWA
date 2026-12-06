@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { addDay, eventSpan, type CalEvent, type StoredEvent } from '../../shared/calendar'
+import { addDay, eventSpan, type CalEvent, type CalLabel, type StoredEvent } from '../../shared/calendar'
 import { toDate } from '../../shared/cycles'
 import { addToPhoneLink, feedUrl, googleSubscribeUrl, newEventId, webcalUrl, type Calendar } from '../lib/calendar'
 import { formatLong, formatMonth } from '../lib/dates'
@@ -7,6 +7,7 @@ import { useDesktop } from '../lib/desktop'
 import { haptic } from '../lib/haptics'
 import { turnPage } from '../lib/motion'
 import { isIOS } from '../lib/push'
+import { LabelDot, LabelPicker } from './CalendarLabels'
 import { Chevron } from './icons'
 import { DayInk, InkToday } from './ink'
 import { Button, Card, cx, Group, inputClass, Notice, SectionTitle, Sheet, Switch } from './ui'
@@ -57,7 +58,8 @@ interface Props {
  * prévient l'autre. En bas : s'abonner depuis le calendrier du téléphone (synchro automatique).
  */
 export function SharedCalendar({ calendar, today, names, loading, failed }: Props) {
-  const { events } = calendar
+  const { events, labels } = calendar
+  const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels])
   const desktop = useDesktop()
   const [month, setMonth] = useState(today.slice(0, 7) + '-01')
   const [selected, setSelected] = useState(today)
@@ -102,7 +104,7 @@ export function SharedCalendar({ calendar, today, names, loading, failed }: Prop
   const create = (day: string) => {
     haptic()
     setIsNew(true)
-    setEditing({ id: newEventId(), title: '', start_day: day, end_day: day, start_time: null, end_time: null, location: null, note: null })
+    setEditing({ id: newEventId(), title: '', start_day: day, end_day: day, start_time: null, end_time: null, location: null, note: null, label_id: null })
   }
   const open = (e: CalEvent) => {
     setIsNew(false)
@@ -110,7 +112,7 @@ export function SharedCalendar({ calendar, today, names, loading, failed }: Prop
   }
 
   const page = (m: string, ghost: boolean) => (
-    <MonthPage month={m} today={today} byDay={byDay} picked={ghost ? null : selected} still={ghost || loading} onPick={setSelected} />
+    <MonthPage month={m} today={today} byDay={byDay} labels={labelById} picked={ghost ? null : selected} still={ghost || loading} onPick={setSelected} />
   )
   const dayEvents = byDay.get(selected) ?? []
 
@@ -147,7 +149,7 @@ export function SharedCalendar({ calendar, today, names, loading, failed }: Prop
         </div>
         <div className="sk-card">
           {dayEvents.length ? (
-            <EventList events={dayEvents} day={selected} names={names} waiting={calendar.waiting} onOpen={open} />
+            <EventList events={dayEvents} day={selected} names={names} labels={labelById} waiting={calendar.waiting} onOpen={open} />
           ) : (
             <p className="px-4 pt-4 pb-1 text-ink-2">Rien de prévu ce jour-là.</p>
           )}
@@ -175,7 +177,7 @@ export function SharedCalendar({ calendar, today, names, loading, failed }: Prop
                 >
                   {dayTitle(g.day, today)}
                 </button>
-                <EventList events={g.events} day={g.day} names={names} waiting={calendar.waiting} onOpen={open} />
+                <EventList events={g.events} day={g.day} names={names} labels={labelById} waiting={calendar.waiting} onOpen={open} />
               </div>
             ))}
           </div>
@@ -213,10 +215,11 @@ export function SharedCalendar({ calendar, today, names, loading, failed }: Prop
             event={editing}
             isNew={isNew}
             token={calendar.feed}
+            labels={labels}
             author={!isNew ? authorOf(events.find((e) => e.id === editing.id), names) : undefined}
-            onSave={(e) => {
+            onSave={(e, label) => {
               haptic()
-              calendar.save(e)
+              calendar.save(e, label)
               setSelected(e.start_day)
               setMonth(e.start_day.slice(0, 7) + '-01')
               setEditing(null)
@@ -244,12 +247,14 @@ function EventList({
   events,
   day,
   names,
+  labels,
   waiting,
   onOpen,
 }: {
   events: StoredEvent[]
   day: string
   names: Record<string, string>
+  labels: Map<string, CalLabel>
   waiting: Set<string>
   onOpen: (e: StoredEvent) => void
 }) {
@@ -257,13 +262,19 @@ function EventList({
     <ul className="sk-list">
       {events.map((e) => {
         const by = e.created_by ? names[e.created_by] : undefined
+        const label = e.label_id ? labels.get(e.label_id) : undefined
         return (
           <li key={e.id}>
             <button type="button" onClick={() => onOpen(e)} className="flex min-h-14 w-full items-start gap-3 px-4 py-3 text-left active:bg-surface-2">
-              <span aria-hidden className="mt-1.5 size-2.5 shrink-0 rounded-full bg-btn" />
+              <LabelDot color={label?.color} className="mt-1.5 size-2.5" />
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold break-words">{e.title}</span>
                 <span className="block text-sm text-ink-2">
+                  {label && (
+                    <span data-lbl={label.color} className="sk-lbl-tag mr-1.5 max-w-[10rem] truncate align-bottom text-xs leading-5">
+                      {label.name}
+                    </span>
+                  )}
                   {timeLabel(e, day)}
                   {e.location && ` · ${e.location}`}
                 </span>
@@ -287,6 +298,7 @@ function MonthPage({
   month,
   today,
   byDay,
+  labels,
   picked,
   still,
   onPick,
@@ -294,6 +306,7 @@ function MonthPage({
   month: string
   today: string
   byDay: Map<string, StoredEvent[]>
+  labels: Map<string, CalLabel>
   picked: string | null
   still?: boolean
   onPick: (day: string) => void
@@ -316,7 +329,8 @@ function MonthPage({
       </div>
       <div className="sk-cal-grid pb-3">
         {cells.map((d) => {
-          const n = byDay.get(d)?.length ?? 0
+          const list = byDay.get(d) ?? []
+          const n = list.length
           return (
             <button
               key={d}
@@ -336,8 +350,8 @@ function MonthPage({
               <span className="relative">{Number(d.slice(8))}</span>
               {n > 0 && (
                 <span aria-hidden className="absolute bottom-[14%] left-1/2 flex -translate-x-1/2 gap-[3px]">
-                  {Array.from({ length: Math.min(n, 3) }, (_, i) => (
-                    <span key={i} className="size-[5px] rounded-full bg-btn" />
+                  {list.slice(0, 3).map((e) => (
+                    <LabelDot key={e.id} color={e.label_id ? labels.get(e.label_id)?.color : undefined} className="size-[5px]" />
                   ))}
                 </span>
               )}
@@ -353,6 +367,7 @@ function EventEditor({
   event,
   isNew,
   token,
+  labels,
   author,
   onSave,
   onDelete,
@@ -360,8 +375,9 @@ function EventEditor({
   event: CalEvent
   isNew: boolean
   token: string
+  labels: CalLabel[]
   author?: string
-  onSave: (e: CalEvent) => void
+  onSave: (e: CalEvent, label?: CalLabel) => void
   onDelete: () => void
 }) {
   const [title, setTitle] = useState(event.title)
@@ -372,6 +388,9 @@ function EventEditor({
   const [endTime, setEndTime] = useState(event.end_time ?? '')
   const [location, setLocation] = useState(event.location ?? '')
   const [note, setNote] = useState(event.note ?? '')
+  // Un label supprimé entre-temps n'est plus proposé : l'événement revient à « Aucun ».
+  const [labelId, setLabelId] = useState(event.label_id && labels.some((l) => l.id === event.label_id) ? event.label_id : null)
+  const [newLabel, setNewLabel] = useState<CalLabel | null>(null)
   const [msg, setMsg] = useState('')
   const [armed, setArmed] = useState(false)
 
@@ -380,7 +399,7 @@ function EventEditor({
     const end = endDay < startDay ? startDay : endDay
     if (!title.trim()) return setMsg('Donnez un titre à l’événement.')
     if (!allDay && endTime && end === startDay && endTime < startTime) return setMsg('L’heure de fin est avant le début.')
-    onSave({
+    const next: CalEvent = {
       id: event.id,
       title: title.trim(),
       start_day: startDay,
@@ -389,7 +408,9 @@ function EventEditor({
       end_time: allDay || !endTime ? null : endTime,
       location: location.trim() || null,
       note: note.trim() || null,
-    })
+      label_id: newLabel ? newLabel.id : labelId,
+    }
+    onSave(next, newLabel ?? undefined)
   }
 
   const label = 'mb-1 block text-sm font-medium text-ink-2'
@@ -448,6 +469,16 @@ function EventEditor({
           </>
         )}
       </div>
+
+      <LabelPicker
+        labels={labels}
+        value={labelId}
+        draft={newLabel}
+        onChange={(id, draft) => {
+          setLabelId(id)
+          setNewLabel(draft)
+        }}
+      />
 
       <label>
         <span className={label}>Lieu (facultatif)</span>

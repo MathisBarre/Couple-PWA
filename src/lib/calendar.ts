@@ -1,13 +1,19 @@
 // Calendrier commun : même principe que la liste de courses (cache local + file d'attente
 // hors ligne, en opérations), pour que chacun puisse ajouter ou modifier même sans réseau.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { compareEvents, type CalEvent, type StoredEvent } from '../../shared/calendar'
+import { compareEvents, type CalEvent, type CalLabel, type StoredEvent } from '../../shared/calendar'
 import { api } from './api'
 import { hasCache, type LoadStatus } from './store'
 
-export type CalendarOp = { op: 'put'; event: CalEvent } | { op: 'delete'; id: string }
+export type CalendarOp =
+  | { op: 'put'; event: CalEvent }
+  | { op: 'delete'; id: string }
+  | { op: 'label'; label: CalLabel }
+  | { op: 'delete-label'; id: string }
 interface ServerState {
   events: StoredEvent[]
+  /** Absent d'un cache écrit avant les labels. */
+  labels?: CalLabel[]
   feed: string
 }
 
@@ -42,9 +48,19 @@ export function applyCalendarOps(events: StoredEvent[], ops: CalendarOp[], userI
         updated_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
       }
       next = prev ? next.map((e) => (e.id === o.event.id ? stored : e)) : [...next, stored]
-    } else next = next.filter((e) => e.id !== o.id)
+    } else if (o.op === 'delete') next = next.filter((e) => e.id !== o.id)
+    else if (o.op === 'delete-label') next = next.map((e) => (e.label_id === o.id ? { ...e, label_id: null } : e))
   }
   return [...next].sort(compareEvents)
+}
+
+export function applyLabelOps(labels: CalLabel[], ops: CalendarOp[]): CalLabel[] {
+  let next = labels
+  for (const o of ops) {
+    if (o.op === 'label') next = next.some((l) => l.id === o.label.id) ? next.map((l) => (l.id === o.label.id ? o.label : l)) : [...next, o.label]
+    else if (o.op === 'delete-label') next = next.filter((l) => l.id !== o.id)
+  }
+  return next
 }
 
 export const newEventId = () =>
@@ -57,7 +73,8 @@ export function useCalendar(coupleId: string, userId: string, active: boolean, e
   const [status, setStatus] = useState<LoadStatus>(() => (hasCache(cacheKey(coupleId)) ? 'ready' : 'loading'))
   const [error, setError] = useState('')
   const events = useMemo(() => applyCalendarOps(server.events, queued, userId), [server.events, queued, userId])
-  const waiting = useMemo(() => new Set(queued.map((o) => (o.op === 'put' ? o.event.id : o.id))), [queued])
+  const labels = useMemo(() => applyLabelOps(server.labels ?? [], queued), [server.labels, queued])
+  const waiting = useMemo(() => new Set(queued.flatMap((o) => (o.op === 'put' ? [o.event.id] : o.op === 'delete' ? [o.id] : []))), [queued])
 
   const adopt = useCallback(
     (next: ServerState) => {
@@ -121,14 +138,17 @@ export function useCalendar(coupleId: string, userId: string, active: boolean, e
     [coupleId, sync],
   )
 
-  const save = useCallback((event: CalEvent) => run([{ op: 'put', event }]), [run])
+  /** `label` : label créé depuis la fiche de l'événement, envoyé avec lui. */
+  const save = useCallback((event: CalEvent, label?: CalLabel) => run([...(label ? [{ op: 'label' as const, label }] : []), { op: 'put', event }]), [run])
+  const saveLabel = useCallback((label: CalLabel) => run([{ op: 'label', label }]), [run])
+  const removeLabel = useCallback((id: string) => run([{ op: 'delete-label', id }]), [run])
   const remove = useCallback((id: string) => run([{ op: 'delete', id }]), [run])
 
   const resetFeed = useCallback(async () => {
     adopt(await api<ServerState>('calendar', { method: 'POST', body: { action: 'reset-feed' } }))
   }, [adopt])
 
-  return { events, feed: server.feed, pending: queued.length, waiting, status, error, save, remove, resetFeed, refresh: sync }
+  return { events, labels, feed: server.feed, pending: queued.length, waiting, status, error, save, remove, saveLabel, removeLabel, resetFeed, refresh: sync }
 }
 
 export type Calendar = ReturnType<typeof useCalendar>
